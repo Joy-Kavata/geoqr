@@ -2,16 +2,95 @@
 session_start();
 include 'config.php';
 
+if (!isset($_SESSION['user_id']) || $_SESSION['role_id'] != 3) {
+    header("Location: login_form.php");
+    die();
+}
+
+if (isset($_GET['search'])) {
+    header('Content-Type: application/json; charset=utf-8');
+
+    $search_type = $_GET['search'];
+    if (!in_array($search_type, ['students', 'units', 'geofences'], true)) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid search type.']);
+        exit();
+    }
+
+    $search_term = trim((string) ($_GET['q'] ?? ''));
+    $character_count = preg_match_all('/./us', $search_term);
+    if ($character_count === false) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Invalid search text.']);
+        exit();
+    }
+    if ($character_count < 3) {
+        echo json_encode([]);
+        exit();
+    }
+
+    $search_pattern = '%' . $search_term . '%';
+    if ($search_type === 'students') {
+        $search_sql = "SELECT user_id AS id,
+                       CONCAT(full_name, ' (', email, ') - ID: ', user_id) AS label
+                       FROM users
+                       WHERE role_id = 1
+                         AND (full_name LIKE ? OR email LIKE ? OR CAST(user_id AS CHAR) LIKE ?)
+                       ORDER BY full_name ASC
+                       LIMIT 20";
+    } elseif ($search_type === 'units') {
+        $search_sql = "SELECT unit_id AS id, CONCAT(unit_code, ' - ', unit_name) AS label
+                       FROM units
+                       WHERE unit_code LIKE ? OR unit_name LIKE ? OR CAST(unit_id AS CHAR) LIKE ?
+                       ORDER BY unit_name ASC
+                       LIMIT 20";
+    } else {
+        $search_sql = "SELECT geofence_id AS id, name AS label
+                       FROM geofences
+                       WHERE name LIKE ?
+                       ORDER BY name ASC
+                       LIMIT 20";
+    }
+
+    $search_stmt = $conn->prepare($search_sql);
+    if (!$search_stmt) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Could not prepare database search.']);
+        exit();
+    }
+
+    if ($search_type === 'geofences') {
+        $search_stmt->bind_param('s', $search_pattern);
+    } else {
+        $search_stmt->bind_param('sss', $search_pattern, $search_pattern, $search_pattern);
+    }
+
+    if (!$search_stmt->execute()) {
+        $search_stmt->close();
+        http_response_code(500);
+        echo json_encode(['error' => 'Database search failed.']);
+        exit();
+    }
+
+    $search_result = $search_stmt->get_result();
+    $search_matches = [];
+    while ($search_match = $search_result->fetch_assoc()) {
+        $search_matches[] = $search_match;
+    }
+    $search_stmt->close();
+    echo json_encode($search_matches, JSON_UNESCAPED_UNICODE);
+    exit();
+}
+
 $message = isset($_SESSION['message']) ? $_SESSION['message'] : '';
 $message_type = isset($_SESSION['message_type']) ? $_SESSION['message_type'] : '';
 
 unset($_SESSION['message']);
 unset($_SESSION['message_type']);
 
-if (!isset($_SESSION['user_id']) || $_SESSION['role_id'] != 3) {
-    header("Location: login_form.php");
-    die();
-}
+$dashboard_view = isset($_GET['view']) && in_array($_GET['view'], ['enrollments', 'users', 'geofences'], true)
+    ? $_GET['view']
+    : 'home';
 
 $id = $_SESSION['user_id'];
 $stmt = $conn->prepare("SELECT full_name, email FROM users WHERE user_id = ?");
@@ -211,7 +290,6 @@ $geofences = $conn->query("SELECT g.*, u.unit_name FROM geofences g LEFT JOIN un
 
 $roles = $conn->query("SELECT role_id, role_name FROM roles ORDER BY role_id ASC");
 $units = $conn->query("SELECT unit_id, unit_name, unit_code FROM units ORDER BY unit_name ASC");
-$students = $conn->query("SELECT user_id, full_name, email FROM users WHERE role_id = 1 ORDER BY full_name ASC");
 $all_users = $conn->query("SELECT u.user_id, u.full_name, u.email, u.role_id, r.role_name FROM users u JOIN roles r ON u.role_id = r.role_id ORDER BY u.full_name ASC");
 $enrollments_query = "SELECT e.enrollment_id, e.user_id, e.unit_id, e.enrolled_at,
                       u.full_name as student_name, u.email as student_email,
@@ -219,16 +297,8 @@ $enrollments_query = "SELECT e.enrollment_id, e.user_id, e.unit_id, e.enrolled_a
                       FROM enrollment e
                       JOIN users u ON e.user_id = u.user_id
                       JOIN units un ON e.unit_id = un.unit_id
-                      ORDER BY un.unit_name ASC, u.full_name ASC";
+                      ORDER BY e.enrolled_at DESC, u.full_name ASC";
 $enrollments = $conn->query($enrollments_query);
-
-$enrollment_counts_query = "SELECT un.unit_id, un.unit_name, un.unit_code, 
-                            COUNT(e.user_id) as student_count
-                            FROM units un
-                            LEFT JOIN enrollment e ON un.unit_id = e.unit_id
-                            GROUP BY un.unit_id
-                            ORDER BY un.unit_name ASC";
-$enrollment_counts = $conn->query($enrollment_counts_query);
 
 $total_students = $conn->query("SELECT COUNT(*) as count FROM users WHERE role_id = 1")->fetch_assoc()['count'];
 $total_units = $conn->query("SELECT COUNT(*) as count FROM units")->fetch_assoc()['count'];
@@ -396,20 +466,20 @@ if (isset($_GET['edit_user_id'])) {
             margin-top: 5px;
         }
         
-        .three-col { 
+        .home-grid {
             display: grid; 
-            grid-template-columns: 1fr 1fr 1fr; 
+            grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 25px; 
         }
         
         @media (max-width: 992px) { 
-            .three-col { 
+            .home-grid {
                 grid-template-columns: 1fr 1fr; 
             } 
         }
         
         @media (max-width: 768px) { 
-            .three-col { 
+            .home-grid {
                 grid-template-columns: 1fr; 
             } 
         }
@@ -766,6 +836,244 @@ if (isset($_GET['edit_user_id'])) {
             background: #27ae60;
             color: #ffffff;
         }
+
+        .dashboard-nav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin: 0 0 25px;
+        }
+
+        .dashboard-nav a {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 16px;
+            border: 1px solid #dfe4eb;
+            border-radius: 8px;
+            background: #ffffff;
+            color: #1A2A4A;
+            font-weight: 600;
+            text-decoration: none;
+            transition: border-color 0.2s ease, background 0.2s ease;
+        }
+
+        .dashboard-nav a:hover,
+        .dashboard-nav a.active {
+            border-color: #C9A84C;
+            background: #fffaf0;
+        }
+
+        .table-tools {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin: -4px 0 16px;
+        }
+
+        .table-tools label {
+            color: #64748b;
+            font-size: 13px;
+            font-weight: 500;
+        }
+
+        .table-search {
+            width: min(100%, 360px);
+            margin: 0;
+        }
+
+        .search-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: min(100%, 500px);
+        }
+
+        .enrollment-filters {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: min(100%, 900px);
+        }
+
+        .enrollment-filters .search-controls {
+            flex: 1;
+            width: auto;
+        }
+
+        .search-mode {
+            width: auto;
+            min-width: 175px;
+            margin: 0;
+        }
+
+        .enrollment-unit-filter {
+            flex: 0 0 200px;
+            margin: 0;
+        }
+
+        .refresh-button {
+            flex: 0 0 auto;
+            padding: 10px 14px;
+            border: 1px solid #dfe4eb;
+            border-radius: 6px;
+            background: #ffffff;
+            color: #1A2A4A;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .refresh-button:hover {
+            border-color: #C9A84C;
+            background: #fffaf0;
+        }
+
+        .sort-button {
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .sort-button:hover {
+            color: #94751f;
+        }
+
+        .sort-indicator {
+            margin-left: 4px;
+            color: #7f8c8d;
+            font-size: 11px;
+        }
+
+        .pagination-controls {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-top: 16px;
+            padding-top: 14px;
+            border-top: 1px solid #ecf0f1;
+        }
+
+        .pagination-controls[hidden] {
+            display: none;
+        }
+
+        .pagination-controls button {
+            padding: 8px 14px;
+            border: 1px solid #dfe4eb;
+            border-radius: 6px;
+            background: #ffffff;
+            color: #1A2A4A;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .pagination-controls button:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+
+        .pagination-status {
+            color: #64748b;
+            font-size: 13px;
+        }
+
+        .table-wrap {
+            overflow-x: auto;
+        }
+
+        .search-empty {
+            padding: 20px;
+            color: #64748b;
+            text-align: center;
+        }
+
+        .field-label {
+            display: block;
+            margin: 0 0 6px;
+            color: #64748b;
+            font-size: 13px;
+            font-weight: 500;
+        }
+
+        .searchable-combobox {
+            position: relative;
+            margin-bottom: 12px;
+        }
+
+        .searchable-combobox > input {
+            margin-bottom: 0;
+        }
+
+        .combo-options,
+        .combo-empty {
+            position: absolute;
+            z-index: 20;
+            top: calc(100% + 4px);
+            right: 0;
+            left: 0;
+            max-height: 220px;
+            overflow-y: auto;
+            border: 1px solid #dfe4eb;
+            border-radius: 8px;
+            background: #ffffff;
+            box-shadow: 0 8px 20px rgba(26, 42, 74, 0.14);
+        }
+
+        .combo-option {
+            display: block;
+            width: 100%;
+            padding: 10px 12px;
+            border: 0;
+            border-radius: 0;
+            background: #ffffff;
+            color: #1A2A4A;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .combo-option:hover,
+        .combo-option.active {
+            background: #fff7df;
+        }
+
+        .combo-empty {
+            padding: 10px 12px;
+            color: #64748b;
+            font-size: 13px;
+        }
+
+        @media (max-width: 600px) {
+            body { padding: 12px; }
+            .card { padding: 18px; }
+            .table-tools {
+                align-items: stretch;
+                flex-direction: column;
+            }
+            .enrollment-filters {
+                align-items: stretch;
+                flex-direction: column;
+                width: 100%;
+            }
+            .search-controls {
+                align-items: stretch;
+                flex-direction: column;
+                width: 100%;
+            }
+            .enrollment-unit-filter {
+                flex-basis: auto;
+            }
+            .refresh-button {
+                align-self: flex-start;
+            }
+            .search-mode,
+            .table-search { width: 100%; }
+        }
     </style>
 </head>
 <body>
@@ -805,6 +1113,19 @@ if (isset($_GET['edit_user_id'])) {
             <div class="label">Geofences</div>
         </div>
     </div>
+
+    <nav class="dashboard-nav" aria-label="Dashboard sections">
+        <a href="admin_dashboard.php" class="<?php echo $dashboard_view === 'home' ? 'active' : ''; ?>">Home</a>
+        <a href="admin_dashboard.php?view=enrollments" class="<?php echo $dashboard_view === 'enrollments' ? 'active' : ''; ?>">
+            All Enrollments <span class="count-badge gold"><?php echo $total_enrollments; ?></span>
+        </a>
+        <a href="admin_dashboard.php?view=users" class="<?php echo $dashboard_view === 'users' ? 'active' : ''; ?>">
+            Manage Users <span class="count-badge gold"><?php echo $all_users->num_rows; ?></span>
+        </a>
+        <a href="admin_dashboard.php?view=geofences" class="<?php echo $dashboard_view === 'geofences' ? 'active' : ''; ?>">
+            Geofences <span class="count-badge gold"><?php echo $geofences->num_rows; ?></span>
+        </a>
+    </nav>
     
     <?php if ($message): ?>
         <div class="message <?php echo $message_type; ?>">
@@ -898,26 +1219,220 @@ if (isset($_GET['edit_user_id'])) {
         </div>
     <?php endif; ?>
     
-    <div class="three-col">
+    <?php if ($dashboard_view === 'users'): ?>
+        <div class="card">
+            <h2>Manage Users <span class="badge"><?php echo $all_users->num_rows; ?></span></h2>
+            <?php if ($all_users->num_rows > 0): ?>
+                <div class="table-tools">
+                    <label for="users-search">Find a user</label>
+                    <div class="search-controls">
+                        <select class="search-mode" data-search-mode aria-label="Filter users by">
+                            <option value="all">Name or registration no.</option>
+                            <option value="name">Name</option>
+                            <option value="registration">Registration no. / ID</option>
+                        </select>
+                        <input id="users-search" class="table-search" type="search" data-table-search="users-table" placeholder="Enter a name or number">
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table id="users-table">
+                        <thead>
+                            <tr>
+                                <th>User</th>
+                                <th>Email</th>
+                                <th>Current Role</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php $all_users->data_seek(0); while ($user_row = $all_users->fetch_assoc()): ?>
+                                <tr data-search-row
+                                    data-search-name="<?php echo htmlspecialchars($user_row['full_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                                    data-search-registration="<?php echo htmlspecialchars($user_row['email'] . ' ' . $user_row['user_id'], ENT_QUOTES, 'UTF-8'); ?>">
+                                    <td><span class="student-name"><?php echo htmlspecialchars($user_row['full_name']); ?></span></td>
+                                    <td><?php echo htmlspecialchars($user_row['email']); ?></td>
+                                    <td>
+                                        <span class="role-badge <?php echo htmlspecialchars($user_row['role_name']); ?>">
+                                            <?php echo htmlspecialchars($user_row['role_name']); ?>
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <a href="admin_dashboard.php?edit_user_id=<?php echo $user_row['user_id']; ?>" class="edit-link">Edit Role</a>
+                                        <?php if ($user_row['user_id'] != $_SESSION['user_id']): ?>
+                                            <a href="admin_dashboard.php?delete_user=<?php echo $user_row['user_id']; ?>"
+                                               onclick="return confirm('Are you sure you want to delete user: <?php echo addslashes($user_row['full_name']); ?>? This action cannot be undone!')"
+                                               class="delete-link">Delete</a>
+                                        <?php else: ?>
+                                            <span style="color: #95a5a6; font-size: 12px; padding: 4px 12px; background: #ecf0f1; border-radius: 4px;">Current User</span>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endwhile; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="search-empty" hidden>No users match that search.</div>
+            <?php else: ?>
+                <div class="no-data">No users found.</div>
+            <?php endif; ?>
+        </div>
+    <?php elseif ($dashboard_view === 'enrollments'): ?>
+        <div class="card">
+            <h2>All Enrollments <span class="badge"><?php echo $total_enrollments; ?></span></h2>
+            <?php if ($enrollments->num_rows > 0): ?>
+                <div class="table-tools">
+                    <label for="enrollments-search">Find an enrollment</label>
+                    <div class="enrollment-filters">
+                        <select id="enrollments-unit-filter" class="search-mode enrollment-unit-filter" aria-label="Filter enrollments by unit">
+                            <option value="">All units</option>
+                            <?php
+                            if ($units->num_rows > 0):
+                                $units->data_seek(0);
+                                while ($unit = $units->fetch_assoc()):
+                            ?>
+                                    <option value="<?php echo (int) $unit['unit_id']; ?>">
+                                        <?php echo htmlspecialchars($unit['unit_code'] . ' - ' . $unit['unit_name']); ?>
+                                    </option>
+                            <?php
+                                endwhile;
+                            endif;
+                            ?>
+                        </select>
+                        <div class="search-controls">
+                            <select class="search-mode" data-search-mode aria-label="Search enrollments by">
+                                <option value="all">Name or registration no.</option>
+                                <option value="name">Name</option>
+                                <option value="registration">Registration no. / ID</option>
+                            </select>
+                            <input id="enrollments-search" class="table-search" type="search" data-table-search="enrollments-table" placeholder="Enter a name or number">
+                        </div>
+                        <button type="button" class="refresh-button" data-refresh-enrollments
+                                aria-label="Refresh enrollment list and reset filters">Refresh</button>
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table id="enrollments-table">
+                        <thead>
+                            <tr>
+                                <th scope="col" aria-sort="none">
+                                    <button type="button" class="sort-button" data-sort-key="student">
+                                        Student <span class="sort-indicator" data-sort-indicator="student">↕</span>
+                                    </button>
+                                </th>
+                                <th scope="col" aria-sort="none">
+                                    <button type="button" class="sort-button" data-sort-key="unit">
+                                        Unit <span class="sort-indicator" data-sort-indicator="unit">↕</span>
+                                    </button>
+                                </th>
+                                <th scope="col" aria-sort="none">
+                                    <button type="button" class="sort-button" data-sort-key="date">
+                                        Enrolled <span class="sort-indicator" data-sort-indicator="date">↕</span>
+                                    </button>
+                                </th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php $enrollments->data_seek(0); while ($enrollment = $enrollments->fetch_assoc()): ?>
+                                <tr data-search-row
+                                    data-unit-id="<?php echo (int) $enrollment['unit_id']; ?>"
+                                    data-search-name="<?php echo htmlspecialchars($enrollment['student_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                                    data-search-registration="<?php echo htmlspecialchars($enrollment['student_email'] . ' ' . $enrollment['user_id'], ENT_QUOTES, 'UTF-8'); ?>"
+                                    data-sort-student="<?php echo htmlspecialchars($enrollment['student_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                                    data-sort-unit="<?php echo htmlspecialchars($enrollment['unit_code'] . ' ' . $enrollment['unit_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                                    data-sort-date="<?php echo strtotime($enrollment['enrolled_at']); ?>">
+                                    <td>
+                                        <span class="student-name"><?php echo htmlspecialchars($enrollment['student_name']); ?></span>
+                                        <span class="student-id">ID: <?php echo $enrollment['user_id']; ?> · <?php echo htmlspecialchars($enrollment['student_email']); ?></span>
+                                    </td>
+                                    <td>
+                                        <span class="unit-code"><?php echo htmlspecialchars($enrollment['unit_code']); ?></span>
+                                        <span class="unit-name-small"><?php echo htmlspecialchars($enrollment['unit_name']); ?></span>
+                                    </td>
+                                    <td><?php echo date('M d, Y', strtotime($enrollment['enrolled_at'])); ?></td>
+                                    <td>
+                                        <a href="admin_dashboard.php?remove_enrollment=1&amp;user_id=<?php echo $enrollment['user_id']; ?>&amp;unit_id=<?php echo $enrollment['unit_id']; ?>"
+                                           onclick="return confirm('Are you sure you want to remove <?php echo addslashes($enrollment['student_name']); ?> (ID: <?php echo $enrollment['user_id']; ?>) from <?php echo addslashes($enrollment['unit_name']); ?>?')"
+                                           class="remove-link">Remove</a>
+                                    </td>
+                                </tr>
+                            <?php endwhile; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="search-empty" hidden>No enrollments match the selected filters.</div>
+                <div class="pagination-controls" data-pagination-for="enrollments-table">
+                    <button type="button" data-page-previous>Previous</button>
+                    <span class="pagination-status" data-page-status></span>
+                    <button type="button" data-page-next>Next</button>
+                </div>
+            <?php else: ?>
+                <div class="no-data">No students enrolled yet.</div>
+            <?php endif; ?>
+        </div>
+    <?php elseif ($dashboard_view === 'geofences'): ?>
+        <div class="card">
+            <h2>All Geofences <span class="badge"><?php echo $geofences->num_rows; ?></span></h2>
+            <?php if ($geofences->num_rows > 0): ?>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Course</th>
+                                <th>Radius</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php while ($geo = $geofences->fetch_assoc()): ?>
+                                <tr>
+                                    <td><?php echo htmlspecialchars($geo['name']); ?></td>
+                                    <td><?php echo htmlspecialchars($geo['unit_name'] ?? 'Unassigned'); ?></td>
+                                    <td><?php echo $geo['radius']; ?>m</td>
+                                    <td>
+                                        <a href="admin_dashboard.php?edit_id=<?php echo $geo['geofence_id']; ?>" class="edit-link">Edit</a>
+                                        <a href="admin_dashboard.php?delete_id=<?php echo $geo['geofence_id']; ?>"
+                                           onclick="return confirm('Are you sure you want to delete geofence: <?php echo addslashes($geo['name']); ?>? This action cannot be undone!')"
+                                           class="delete-link">Delete</a>
+                                    </td>
+                                </tr>
+                            <?php endwhile; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php else: ?>
+                <div class="no-data">No geofences created yet.</div>
+            <?php endif; ?>
+        </div>
+    <?php else: ?>
+    <div class="home-grid">
         
         <div class="card">
             <h2>Create Geofence</h2>
             <form method="post">
-                <input type="text" name="name" placeholder="Geofence Name (e.g., Main Campus)" required>
+                <label class="field-label" for="geofence-name-search">Search existing names or enter a new one</label>
+                <div class="searchable-combobox" data-searchable-combobox data-empty-message="No matching geofence names. You can still enter a new name.">
+                    <input type="text" id="geofence-name-search" name="name" data-combobox-input data-search-endpoint="geofences"
+                           role="combobox" aria-autocomplete="list" aria-expanded="false"
+                           aria-controls="geofence-name-options" placeholder="Geofence Name (e.g., Main Campus)" required autocomplete="off">
+                    <div class="combo-options" id="geofence-name-options" role="listbox" hidden>
+                    </div>
+                    <div class="combo-empty" role="status" hidden></div>
+                </div>
                 <input type="number" step="0.000001" name="latitude" placeholder="Latitude (e.g., -1.286389)" required>
                 <input type="number" step="0.000001" name="longitude" placeholder="Longitude (e.g., 36.817223)" required>
                 <input type="number" name="radius" placeholder="Radius in meters (e.g., 100)" required>
-                <select name="unit_id" required>
-                    <option value="">Select Unit</option>
-                    <?php 
-                    $units->data_seek(0);
-                    while ($unit = $units->fetch_assoc()): 
-                    ?>
-                        <option value="<?php echo $unit['unit_id']; ?>">
-                            <?php echo htmlspecialchars($unit['unit_name']); ?>
-                        </option>
-                    <?php endwhile; ?>
-                </select>
+                <label class="field-label" for="geofence-unit-search">Find a unit</label>
+                <div class="searchable-combobox" data-searchable-combobox data-empty-message="No matching units.">
+                    <input type="search" id="geofence-unit-search" data-combobox-input data-search-endpoint="units" data-value-input="geofence-unit-value"
+                           role="combobox" aria-autocomplete="list" aria-expanded="false"
+                           aria-controls="geofence-unit-options" placeholder="Search units" required autocomplete="off">
+                    <input type="hidden" id="geofence-unit-value" name="unit_id">
+                    <div class="combo-options" id="geofence-unit-options" role="listbox" hidden>
+                    </div>
+                    <div class="combo-empty" role="status" hidden></div>
+                </div>
                 <button type="submit" name="create_geofence" class="btn btn-success">Create Geofence</button>
             </form>
         </div>
@@ -926,212 +1441,323 @@ if (isset($_GET['edit_user_id'])) {
             <h2>Enroll Student</h2>
             
             <form method="post">
-                <select name="user_id" required>
-                    <option value="">Select Student</option>
-                    <?php 
-
-                    $students->data_seek(0);
-                    while ($student = $students->fetch_assoc()): 
-                    ?>
-                        <option value="<?php echo $student['user_id']; ?>">
-                            <?php echo htmlspecialchars($student['full_name'] . ' (' . $student['email'] . ')'); ?>
-                        </option>
-                    <?php endwhile; ?>
-                </select>
+                <label class="field-label" for="enrollment-student-search">Find a student</label>
+                <div class="searchable-combobox" data-searchable-combobox data-empty-message="No matching students.">
+                    <input type="search" id="enrollment-student-search" data-combobox-input data-search-endpoint="students" data-value-input="enrollment-student-value"
+                           role="combobox" aria-autocomplete="list" aria-expanded="false"
+                           aria-controls="enrollment-student-options" placeholder="Search by name, email, or ID" required autocomplete="off">
+                    <input type="hidden" id="enrollment-student-value" name="user_id">
+                    <div class="combo-options" id="enrollment-student-options" role="listbox" hidden>
+                    </div>
+                    <div class="combo-empty" role="status" hidden></div>
+                </div>
                 
-                <select name="unit_id" required>
-                    <option value="">Select Unit</option>
-                    <?php 
-
-                    $units->data_seek(0);
-                    while ($unit = $units->fetch_assoc()): 
-                    ?>
-                        <option value="<?php echo $unit['unit_id']; ?>">
-                            <?php echo htmlspecialchars($unit['unit_code'] . ' - ' . $unit['unit_name']); ?>
-                        </option>
-                    <?php endwhile; ?>
-                </select>
+                <label class="field-label" for="enrollment-unit-search">Find a unit</label>
+                <div class="searchable-combobox" data-searchable-combobox data-empty-message="No matching units.">
+                    <input type="search" id="enrollment-unit-search" data-combobox-input data-search-endpoint="units" data-value-input="enrollment-unit-value"
+                           role="combobox" aria-autocomplete="list" aria-expanded="false"
+                           aria-controls="enrollment-unit-options" placeholder="Search by unit code or name" required autocomplete="off">
+                    <input type="hidden" id="enrollment-unit-value" name="unit_id">
+                    <div class="combo-options" id="enrollment-unit-options" role="listbox" hidden>
+                    </div>
+                    <div class="combo-empty" role="status" hidden></div>
+                </div>
                 
                 <button type="submit" name="enroll_student" class="btn btn-success">Enroll Student</button>
             </form>
-
-            <h3 style="margin-top: 20px; color: #1A2A4A; font-size: 16px;">Enrollment Counts</h3>
-            <?php if ($enrollment_counts->num_rows > 0): ?>
-                <?php while ($ec = $enrollment_counts->fetch_assoc()): ?>
-                    <div style="display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #ecf0f1; font-size: 14px;">
-                        <span>
-                            <?php echo htmlspecialchars($ec['unit_code']); ?> - <?php echo htmlspecialchars($ec['unit_name']); ?>
-                        </span>
-                        <span class="count-badge gold">
-                            <?php echo $ec['student_count']; ?> student<?php echo $ec['student_count'] != 1 ? 's' : ''; ?>
-                        </span>
-                    </div>
-                <?php endwhile; ?>
-            <?php else: ?>
-                <div class="no-data">No units found.</div>
-            <?php endif; ?>
         </div>
         
-        <div class="card">
-            <h2>Enrolled Students</h2>
-            
-            <?php if ($enrollments->num_rows > 0): ?>
-                <table>
-                    <tr>
-                        <th>#</th>
-                        <th>Student</th>
-                        <th>Unit</th>
-                        <th>Action</th>
-                    </tr>
-                    <?php 
-                    // Reset enrollments for this table
-                    $enrollments->data_seek(0);
-                    $count = 1;
-                    while ($enrollment = $enrollments->fetch_assoc()): 
-                    ?>
-                        <tr>
-                            <td><?php echo $count++; ?></td>
-                            <td>
-                                <span class="student-name"><?php echo htmlspecialchars($enrollment['student_name']); ?></span>
-                                <span class="student-id">ID: <?php echo $enrollment['user_id']; ?> • <?php echo htmlspecialchars($enrollment['student_email']); ?></span>
-                            </td>
-                            <td>
-                                <span class="unit-code"><?php echo htmlspecialchars($enrollment['unit_code']); ?></span>
-                                <span class="unit-name-small"><?php echo htmlspecialchars($enrollment['unit_name']); ?></span>
-                            </td>
-                            <td>
-                                <a href="admin_dashboard.php?remove_enrollment=1&user_id=<?php echo $enrollment['user_id']; ?>&unit_id=<?php echo $enrollment['unit_id']; ?>" 
-                                   onclick="return confirm('Are you sure you want to remove <?php echo addslashes($enrollment['student_name']); ?> (ID: <?php echo $enrollment['user_id']; ?>) from <?php echo addslashes($enrollment['unit_name']); ?>?')" 
-                                   class="remove-link">
-                                   Remove
-                                </a>
-                            </td>
-                        </tr>
-                    <?php endwhile; ?>
-                </table>
-            <?php else: ?>
-                <div class="no-data">No students enrolled yet.</div>
-            <?php endif; ?>
-        </div>
-        
-    </div>
-
-    <div class="card">
-        <h2>Manage Users <span class="badge"><?php echo $all_users->num_rows; ?></span></h2>
-        <?php if ($all_users->num_rows > 0): ?>
-            <table>
-                <tr>
-                    <th>User</th>
-                    <th>Email</th>
-                    <th>Current Role</th>
-                    <th>Actions</th>
-                </tr>
-                <?php $all_users->data_seek(0); while ($user_row = $all_users->fetch_assoc()): ?>
-                    <tr>
-                        <td>
-                            <span class="student-name"><?php echo htmlspecialchars($user_row['full_name']); ?></span>
-                        </td>
-                        <td><?php echo htmlspecialchars($user_row['email']); ?></td>
-                        <td>
-                            <span class="role-badge <?php echo htmlspecialchars($user_row['role_name']); ?>">
-                                <?php echo htmlspecialchars($user_row['role_name']); ?>
-                            </span>
-                        </td>
-                        <td>
-                            <a href="admin_dashboard.php?edit_user_id=<?php echo $user_row['user_id']; ?>" class="edit-link">Edit Role</a>
-                            <?php if ($user_row['user_id'] != $_SESSION['user_id']): ?>
-                                <a href="admin_dashboard.php?delete_user=<?php echo $user_row['user_id']; ?>" 
-                                   onclick="return confirm('Are you sure you want to delete user: <?php echo addslashes($user_row['full_name']); ?>? This action cannot be undone!')" 
-                                   class="delete-link">
-                                   Delete
-                                </a>
-                            <?php else: ?>
-                                <span style="color: #95a5a6; font-size: 12px; padding: 4px 12px; background: #ecf0f1; border-radius: 4px;">Current User</span>
-                            <?php endif; ?>
-                        </td>
-                    </tr>
-                <?php endwhile; ?>
-            </table>
-        <?php else: ?>
-            <div class="no-data">No users found.</div>
-        <?php endif; ?>
     </div>
     
-    <div class="two-col">
-        
-        <div class="card">
-            <h2>Existing Geofences <span class="badge"><?php echo $geofences->num_rows; ?></span></h2>
-            <?php if ($geofences->num_rows > 0): ?>
-                <table>
-                    <tr>
-                        <th>Name</th>
-                        <th>Course</th>
-                        <th>Radius</th>
-                        <th>Actions</th>
-                    </tr>
-                    <?php while ($geo = $geofences->fetch_assoc()): ?>
-                    <tr>
-                        <td><?php echo htmlspecialchars($geo['name']); ?></td>
-                        <td><?php echo htmlspecialchars($geo['unit_name'] ?? 'Unassigned'); ?></td>
-                        <td><?php echo $geo['radius']; ?>m</td>
-                        <td>
-                            <a href="admin_dashboard.php?edit_id=<?php echo $geo['geofence_id']; ?>" class="edit-link">Edit</a>
-                            <a href="admin_dashboard.php?delete_id=<?php echo $geo['geofence_id']; ?>" 
-                               onclick="return confirm('Are you sure you want to delete geofence: <?php echo addslashes($geo['name']); ?>? This action cannot be undone!')" 
-                               class="delete-link">
-                               Delete
-                            </a>
-                        </td>
-                    </tr>
-                    <?php endwhile; ?>
-                </table>
-            <?php else: ?>
-                <div class="no-data">No geofences created yet.</div>
-            <?php endif; ?>
-        </div>
-        
-        <div class="card">
-            <h2>Recent Enrollments</h2>
-            <?php 
-            // Reset the enrollments result set and store in array
-            $enrollments->data_seek(0);
-            $enrollments_list = [];
-            while ($row = $enrollments->fetch_assoc()) {
-                $enrollments_list[] = $row;
-            }
-
-            $recent_enrollments = array_slice($enrollments_list, 0, 10);
-            ?>
-            <?php if (count($recent_enrollments) > 0): ?>
-                <table>
-                    <tr>
-                        <th>#</th>
-                        <th>Student</th>
-                        <th>Unit</th>
-                        <th>Date</th>
-                    </tr>
-                    <?php $count = 1; foreach ($recent_enrollments as $enrollment): ?>
-                        <tr>
-                            <td><?php echo $count++; ?></td>
-                            <td>
-                                <span class="student-name"><?php echo htmlspecialchars($enrollment['student_name']); ?></span>
-                                <span class="student-id">ID: <?php echo $enrollment['user_id']; ?></span>
-                            </td>
-                            <td>
-                                <span class="unit-code"><?php echo htmlspecialchars($enrollment['unit_code']); ?></span>
-                                <span class="unit-name-small"><?php echo htmlspecialchars($enrollment['unit_name']); ?></span>
-                            </td>
-                            <td><?php echo date('M d, Y', strtotime($enrollment['enrolled_at'])); ?></td>
-                        </tr>
-                    <?php endforeach; ?>
-                </table>
-            <?php else: ?>
-                <div class="no-data">No enrollment history yet.</div>
-            <?php endif; ?>
-        </div>
-        
-    </div>
+    <?php endif; ?>
     
 </div>
+<script>
+document.querySelectorAll('[data-table-search]').forEach(function (input) {
+    var table = document.getElementById(input.getAttribute('data-table-search'));
+    var rows = Array.prototype.slice.call(table.querySelectorAll('[data-search-row]'));
+    var emptyState = table.parentElement.parentElement.querySelector('.search-empty');
+    var mode = input.parentElement.querySelector('[data-search-mode]');
+    var isEnrollmentTable = table.id === 'enrollments-table';
+    var unitFilter = isEnrollmentTable ? document.getElementById('enrollments-unit-filter') : null;
+    var pagination = isEnrollmentTable
+        ? table.parentElement.parentElement.querySelector('[data-pagination-for="enrollments-table"]')
+        : null;
+    var previousButton = pagination ? pagination.querySelector('[data-page-previous]') : null;
+    var nextButton = pagination ? pagination.querySelector('[data-page-next]') : null;
+    var pageStatus = pagination ? pagination.querySelector('[data-page-status]') : null;
+    var pageSize = 15;
+    var currentPage = 1;
+    var sortKey = null;
+    var sortDirection = 1;
+
+    function renderRows() {
+        var term = input.value.trim().toLocaleLowerCase();
+        var selectedUnit = unitFilter ? unitFilter.value : '';
+        var matchingRows = rows.filter(function (row) {
+            var name = row.getAttribute('data-search-name').toLocaleLowerCase();
+            var registration = row.getAttribute('data-search-registration').toLocaleLowerCase();
+            var matchesSearch = term === '' ||
+                (mode.value !== 'registration' && name.indexOf(term) !== -1) ||
+                (mode.value !== 'name' && registration.indexOf(term) !== -1);
+            var matchesUnit = !selectedUnit || row.getAttribute('data-unit-id') === selectedUnit;
+            return matchesSearch && matchesUnit;
+        });
+
+        if (isEnrollmentTable) {
+            var pageCount = Math.max(1, Math.ceil(matchingRows.length / pageSize));
+            currentPage = Math.min(currentPage, pageCount);
+            rows.forEach(function (row) { row.hidden = true; });
+
+            var firstIndex = (currentPage - 1) * pageSize;
+            matchingRows.slice(firstIndex, firstIndex + pageSize).forEach(function (row) {
+                row.hidden = false;
+            });
+
+            emptyState.hidden = matchingRows.length > 0;
+            pagination.hidden = matchingRows.length === 0;
+            if (matchingRows.length > 0) {
+                var lastIndex = Math.min(firstIndex + pageSize, matchingRows.length);
+                pageStatus.textContent = 'Showing ' + (firstIndex + 1) + '-' + lastIndex + ' of ' + matchingRows.length;
+            }
+            previousButton.disabled = currentPage <= 1;
+            nextButton.disabled = currentPage >= pageCount;
+            return;
+        }
+
+        rows.forEach(function (row) {
+            row.hidden = matchingRows.indexOf(row) === -1;
+        });
+        emptyState.hidden = matchingRows.length > 0;
+    }
+
+    input.addEventListener('input', function () {
+        currentPage = 1;
+        renderRows();
+    });
+    mode.addEventListener('change', function () {
+        currentPage = 1;
+        renderRows();
+    });
+
+    if (isEnrollmentTable) {
+        var refreshButton = document.querySelector('[data-refresh-enrollments]');
+        refreshButton.addEventListener('click', function () {
+            window.location.reload();
+        });
+
+        unitFilter.addEventListener('change', function () {
+            currentPage = 1;
+            renderRows();
+        });
+
+        previousButton.addEventListener('click', function () {
+            if (currentPage > 1) {
+                currentPage--;
+                renderRows();
+            }
+        });
+        nextButton.addEventListener('click', function () {
+            currentPage++;
+            renderRows();
+        });
+
+        table.querySelectorAll('[data-sort-key]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                var requestedKey = button.getAttribute('data-sort-key');
+                if (sortKey === requestedKey) {
+                    sortDirection *= -1;
+                } else {
+                    sortKey = requestedKey;
+                    sortDirection = 1;
+                }
+
+                rows.sort(function (firstRow, secondRow) {
+                    var firstValue = firstRow.getAttribute('data-sort-' + sortKey);
+                    var secondValue = secondRow.getAttribute('data-sort-' + sortKey);
+                    var comparison = sortKey === 'date'
+                        ? Number(firstValue) - Number(secondValue)
+                        : firstValue.localeCompare(secondValue, undefined, { numeric: true, sensitivity: 'base' });
+                    return comparison * sortDirection;
+                });
+
+                rows.forEach(function (row) { table.querySelector('tbody').appendChild(row); });
+                table.querySelectorAll('thead th').forEach(function (header) {
+                    header.setAttribute('aria-sort', 'none');
+                });
+                button.closest('th').setAttribute('aria-sort', sortDirection === 1 ? 'ascending' : 'descending');
+                table.querySelectorAll('[data-sort-indicator]').forEach(function (indicator) {
+                    var active = indicator.getAttribute('data-sort-indicator') === sortKey;
+                    indicator.textContent = active ? (sortDirection === 1 ? '▲' : '▼') : '↕';
+                });
+
+                currentPage = 1;
+                renderRows();
+            });
+        });
+    }
+
+    renderRows();
+});
+
+document.querySelectorAll('[data-searchable-combobox]').forEach(function (container) {
+    var input = container.querySelector('[data-combobox-input]');
+    var hiddenValue = input.hasAttribute('data-value-input')
+        ? document.getElementById(input.getAttribute('data-value-input'))
+        : null;
+    var list = container.querySelector('[role="listbox"]');
+    var emptyState = container.querySelector('.combo-empty');
+    var endpoint = input.getAttribute('data-search-endpoint');
+    var emptyMessage = container.getAttribute('data-empty-message');
+    var searchTimer = null;
+    var requestNumber = 0;
+    var activeIndex = -1;
+
+    function showStatus(message) {
+        list.replaceChildren();
+        list.hidden = true;
+        emptyState.textContent = message;
+        emptyState.hidden = false;
+        input.setAttribute('aria-expanded', 'true');
+        activeIndex = -1;
+        input.removeAttribute('aria-activedescendant');
+    }
+
+    function hideOptions() {
+        window.clearTimeout(searchTimer);
+        requestNumber++;
+        list.hidden = true;
+        emptyState.hidden = true;
+        input.setAttribute('aria-expanded', 'false');
+        input.removeAttribute('aria-activedescendant');
+        activeIndex = -1;
+    }
+
+    function chooseOption(option) {
+        input.value = option.getAttribute('data-label');
+        if (hiddenValue) {
+            hiddenValue.value = option.getAttribute('data-value');
+            input.setCustomValidity('');
+        }
+        input.focus();
+        hideOptions();
+    }
+
+    function renderOptions(results) {
+        list.replaceChildren();
+        if (results.length === 0) {
+            showStatus(emptyMessage);
+            return;
+        }
+
+        results.forEach(function (result, index) {
+            var option = document.createElement('button');
+            option.type = 'button';
+            option.className = 'combo-option';
+            option.id = input.id + '-option-' + index;
+            option.setAttribute('role', 'option');
+            option.setAttribute('aria-selected', 'false');
+            option.setAttribute('data-combobox-option', '');
+            option.setAttribute('data-label', result.label);
+            if (typeof result.id !== 'undefined') {
+                option.setAttribute('data-value', result.id);
+            }
+            option.textContent = result.label;
+            option.addEventListener('mousedown', function (event) {
+                event.preventDefault();
+            });
+            option.addEventListener('click', function () {
+                chooseOption(option);
+            });
+            list.appendChild(option);
+        });
+
+        list.hidden = false;
+        emptyState.hidden = true;
+        input.setAttribute('aria-expanded', 'true');
+        activeIndex = -1;
+    }
+
+    function searchDatabase() {
+        window.clearTimeout(searchTimer);
+        var term = input.value.trim();
+        requestNumber++;
+        var currentRequest = requestNumber;
+
+        if (Array.from(term).length < 3) {
+            showStatus('Type at least 3 characters to search.');
+            return;
+        }
+
+        showStatus('Searching database...');
+        searchTimer = window.setTimeout(function () {
+            var url = new URL(window.location.href);
+            url.searchParams.set('search', endpoint);
+            url.searchParams.set('q', term);
+
+            fetch(url.toString(), { headers: { 'Accept': 'application/json' } })
+                .then(function (response) {
+                    if (!response.ok) {
+                        throw new Error('Search request failed with status ' + response.status);
+                    }
+                    return response.json();
+                })
+                .then(function (results) {
+                    if (currentRequest !== requestNumber) return;
+                    if (!Array.isArray(results)) {
+                        throw new Error('Search response was not a result list');
+                    }
+                    renderOptions(results);
+                })
+                .catch(function (error) {
+                    if (currentRequest !== requestNumber) return;
+                    console.error('Dashboard database search failed:', error);
+                    showStatus('Search failed. Please try again.');
+                });
+        }, 200);
+    }
+
+    function setActiveOption(index) {
+        var options = Array.prototype.slice.call(list.querySelectorAll('[data-combobox-option]'));
+        if (options.length === 0) return;
+
+        activeIndex = Math.max(0, Math.min(index, options.length - 1));
+        options.forEach(function (option, optionIndex) {
+            var isActive = optionIndex === activeIndex;
+            option.classList.toggle('active', isActive);
+            option.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
+        input.setAttribute('aria-activedescendant', options[activeIndex].id);
+    }
+
+    input.addEventListener('focus', searchDatabase);
+    input.addEventListener('input', function () {
+        if (hiddenValue) {
+            hiddenValue.value = '';
+            input.setCustomValidity('Choose an item from the search results.');
+        }
+        searchDatabase();
+    });
+    input.addEventListener('keydown', function (event) {
+        if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            if (input.getAttribute('aria-expanded') !== 'true') searchDatabase();
+            setActiveOption(activeIndex + 1);
+        } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            setActiveOption(activeIndex - 1);
+        } else if (event.key === 'Enter' && activeIndex >= 0) {
+            event.preventDefault();
+            var options = list.querySelectorAll('[data-combobox-option]');
+            if (options[activeIndex]) options[activeIndex].click();
+        } else if (event.key === 'Escape') {
+            hideOptions();
+        }
+    });
+    document.addEventListener('click', function (event) {
+        if (!container.contains(event.target)) hideOptions();
+    });
+});
+</script>
 </body>
 </html>
