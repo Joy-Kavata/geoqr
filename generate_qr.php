@@ -72,7 +72,6 @@ $session_expired = $now > $end_time;
             to { opacity: 1; transform: translateY(0); }
         }
         
-        .qr-container .logo { font-size: 48px; margin-bottom: 10px; }
         .qr-container .uni-name {
             font-size: 14px;
             color: #1A2A4A;
@@ -201,7 +200,6 @@ $session_expired = $now > $end_time;
 <body>
 <div class="qr-container">
     
-    <div class="logo">🎓</div>
     <div class="uni-name">KCA <span class="gold">UNIVERSITY</span></div>
     <h1>Geo<span>QR</span></h1>
     

@@ -371,10 +371,6 @@ if (isset($_GET['edit_user_id'])) {
             gap: 12px;
         }
         
-        .header-logo .logo-icon {
-            font-size: 32px;
-        }
-        
         .header-logo .logo-text {
             font-size: 14px;
             opacity: 0.7;
@@ -1107,7 +1103,6 @@ if (isset($_GET['edit_user_id'])) {
     <div class="header">
         <div class="header-left">
             <div class="header-logo">
-                <span class="logo-icon">🎓</span>
                 <div>
                     <span class="logo-text">KCA UNIVERSITY</span>
                 </div>

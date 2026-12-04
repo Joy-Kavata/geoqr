@@ -155,7 +155,6 @@ $conn->close();
             gap: 15px; 
         }
         
-        .header-logo .logo-icon { font-size: 32px; }
         .header-logo .logo-text { font-size: 14px; opacity: 0.7; letter-spacing: 2px; }
         .header h1 { font-size: 24px; font-weight: 300; }
         .header h1 span { font-weight: 600; color: #C9A84C; }
@@ -484,7 +483,6 @@ $conn->close();
     <div class="header">
         <div class="header-left">
             <div class="header-logo">
-                <span class="logo-icon"></span>
                 <div>
                     <span class="logo-text">KCA UNIVERSITY</span>
                 </div>

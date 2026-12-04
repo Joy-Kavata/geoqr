@@ -84,12 +84,6 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             margin-bottom: 30px;
         }
         
-        .login-header .logo-icon {
-            font-size: 48px;
-            display: block;
-            margin-bottom: 10px;
-        }
-        
         .login-header .uni-name {
             font-size: 14px;
             color: #1A2A4A;
@@ -270,7 +264,6 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 <div class="login-container">
     
     <div class="login-header">
-        <span class="logo-icon"></span>
         <div class="uni-name">KCA <span class="gold">UNIVERSITY</span></div>
         <h1>Geo<span>QR</span></h1>
         <div class="subtitle">Smart Attendance Management System</div>

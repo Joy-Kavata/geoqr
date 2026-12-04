@@ -306,7 +306,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 <div class="signup-container">
     
     <div class="signup-header">
-        <span class="logo-icon">🎓</span>
+        <span class="logo-icon"></span>
         <div class="uni-name">KCA <span class="gold">UNIVERSITY</span></div>
         <h1>Geo<span>QR</span></h1>
         <div class="subtitle">Create Your Account</div>

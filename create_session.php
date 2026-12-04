@@ -127,10 +127,6 @@ unset($_SESSION['message_type']);
             font-size: 14px;
         }
         
-        .header .logo {
-            font-size: 32px;
-        }
-        
         .unit-name {
             background: #f8f9fa;
             padding: 12px 16px;
@@ -290,7 +286,6 @@ unset($_SESSION['message_type']);
             <h1><span>Start</span> Attendance</h1>
             <div class="subtitle">Create a new attendance session</div>
         </div>
-        <span class="logo">🎓</span>
     </div>
     
     <div class="unit-name">
