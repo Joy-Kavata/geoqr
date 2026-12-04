@@ -23,7 +23,7 @@ if ($result->num_rows > 0) {
 
 $first_name = explode(" ", $user['full_name'])[0];
 
-$courses_query = "SELECT unit_id, unit_name, unit_code FROM units WHERE user_id = ?";
+$courses_query = "SELECT unit_id, unit_name, unit_code FROM units WHERE user_id = ? ORDER BY unit_code ASC, unit_name ASC";
 $stmt = $conn->prepare($courses_query);
 $stmt->bind_param("i", $id);
 $stmt->execute();
@@ -49,6 +49,11 @@ $stmt = $conn->prepare($upcoming_query);
 $stmt->bind_param("i", $id);
 $stmt->execute();
 $upcoming_sessions = $stmt->get_result();
+
+$course_list = [];
+while ($course = $courses->fetch_assoc()) {
+    $course_list[] = $course;
+}
 
 $stmt->close();
 $conn->close();
@@ -199,6 +204,41 @@ $conn->close();
             display: flex;
             align-items: center;
             gap: 10px;
+        }
+
+        .unit-tabs {
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            margin-bottom: 16px;
+            padding-bottom: 2px;
+        }
+
+        .unit-tab {
+            flex: 0 0 auto;
+            border: 1px solid #d8deea;
+            border-radius: 7px 7px 0 0;
+            background: #f0f2f5;
+            color: #1A2A4A;
+            cursor: pointer;
+            font: inherit;
+            font-weight: 600;
+            padding: 10px 16px;
+        }
+
+        .unit-tab[aria-selected="true"] {
+            background: #1A2A4A;
+            border-color: #1A2A4A;
+            color: #FFFFFF;
+        }
+
+        .unit-tab:focus-visible {
+            outline: 3px solid #C9A84C;
+            outline-offset: 2px;
+        }
+
+        .unit-panel[hidden] {
+            display: none;
         }
         
         .course { 
@@ -507,19 +547,37 @@ $conn->close();
         <div>
             <div class="card">
                 <h2>My Courses</h2>
-                <?php if ($courses->num_rows > 0): ?>
-                    <?php while ($course = $courses->fetch_assoc()): ?>
-                        <div class="course">
-                            <h3><?php echo htmlspecialchars($course['unit_name']); ?></h3>
-                            <div class="code"><?php echo htmlspecialchars($course['unit_code']); ?></div>
-                            <div class="desc"><?php echo htmlspecialchars($course['description'] ?? 'No description'); ?></div>
-                            <div class="actions">
-                                <a href="create_session.php?unit_id=<?php echo $course['unit_id']; ?>" class="btn-success">Start Attendance</a>
-                                <a href="view_attendance.php?unit_id=<?php echo $course['unit_id']; ?>" class="btn-primary">View Attendance</a>
-                                <a href="view_students.php?unit_id=<?php echo $course['unit_id']; ?>" class="btn-outline">Students</a>
+                <?php if (count($course_list) > 0): ?>
+                    <div class="unit-tabs" role="tablist" aria-label="My units">
+                        <?php foreach ($course_list as $index => $course): ?>
+                            <?php $unit_tab_id = 'unit-tab-' . (int) $course['unit_id']; ?>
+                            <button type="button" class="unit-tab" role="tab"
+                                    id="<?php echo $unit_tab_id; ?>"
+                                    aria-controls="unit-panel-<?php echo (int) $course['unit_id']; ?>"
+                                    aria-selected="<?php echo $index === 0 ? 'true' : 'false'; ?>"
+                                    tabindex="<?php echo $index === 0 ? '0' : '-1'; ?>">
+                                <?php echo htmlspecialchars($course['unit_code']); ?>
+                            </button>
+                        <?php endforeach; ?>
+                    </div>
+                    <?php foreach ($course_list as $index => $course): ?>
+                        <section class="unit-panel" role="tabpanel"
+                                 id="unit-panel-<?php echo (int) $course['unit_id']; ?>"
+                                 aria-labelledby="unit-tab-<?php echo (int) $course['unit_id']; ?>"
+                                 <?php echo $index === 0 ? '' : 'hidden'; ?>>
+                            <div class="course">
+                                <h3><?php echo htmlspecialchars($course['unit_name']); ?></h3>
+                                <div class="code"><?php echo htmlspecialchars($course['unit_code']); ?></div>
+                                <div class="desc"><?php echo htmlspecialchars($course['description'] ?? 'No description'); ?></div>
+                                <div class="actions">
+                                    <a href="create_session.php?unit_id=<?php echo (int) $course['unit_id']; ?>" class="btn-success">Start Attendance</a>
+                                    <a href="view_attendance.php?unit_id=<?php echo (int) $course['unit_id']; ?>" class="btn-primary">View Attendance</a>
+                                    <a href="view_students.php?unit_id=<?php echo (int) $course['unit_id']; ?>" class="btn-outline">Students</a>
+                                    <a href="attendance_report.php?unit_id=<?php echo (int) $course['unit_id']; ?>" class="btn-outline">Download CSV Report</a>
+                                </div>
                             </div>
-                        </div>
-                    <?php endwhile; ?>
+                        </section>
+                    <?php endforeach; ?>
                 <?php else: ?>
                     <div class="no-data">You don't have any courses assigned yet. Contact Admin.</div>
                 <?php endif; ?>
@@ -549,16 +607,16 @@ $conn->close();
                 <?php endif; ?>
             </div>
 
-            <div class="card">
-                <!-- <h2>Quick Actions</h2> 
+          <!--  <div class="card">
+                <h2>Quick Actions</h2> 
                 <div class="quick-actions">
                     <a href="create_session.php" class="primary">New Session</a>
                     <a href="generate_qr.php" class="qr-action">QR Generator</a>
                     <a href="view_all_attendance.php" class="success">Reports</a>
                     <a href="manage_students.php">Students</a>
                 </div>
-                -->
             </div>
+                -->
         </div>
         
     </div>
@@ -572,5 +630,44 @@ $conn->close();
                 -->
     
 </div>
+<script>
+document.querySelectorAll('[role="tablist"]').forEach(function (tablist) {
+    var tabs = Array.prototype.slice.call(tablist.querySelectorAll('[role="tab"]'));
+
+    function activateTab(index, moveFocus) {
+        tabs.forEach(function (tab, tabIndex) {
+            var selected = tabIndex === index;
+            tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+            tab.setAttribute('tabindex', selected ? '0' : '-1');
+            document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
+        });
+        if (moveFocus) {
+            tabs[index].focus();
+        }
+    }
+
+    tabs.forEach(function (tab, index) {
+        tab.addEventListener('click', function () {
+            activateTab(index, false);
+        });
+        tab.addEventListener('keydown', function (event) {
+            var nextIndex = index;
+            if (event.key === 'ArrowRight') {
+                nextIndex = (index + 1) % tabs.length;
+            } else if (event.key === 'ArrowLeft') {
+                nextIndex = (index - 1 + tabs.length) % tabs.length;
+            } else if (event.key === 'Home') {
+                nextIndex = 0;
+            } else if (event.key === 'End') {
+                nextIndex = tabs.length - 1;
+            } else {
+                return;
+            }
+            event.preventDefault();
+            activateTab(nextIndex, true);
+        });
+    });
+});
+</script>
 </body>
 </html>

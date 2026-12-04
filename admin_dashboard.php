@@ -88,7 +88,7 @@ $message_type = isset($_SESSION['message_type']) ? $_SESSION['message_type'] : '
 unset($_SESSION['message']);
 unset($_SESSION['message_type']);
 
-$dashboard_view = isset($_GET['view']) && in_array($_GET['view'], ['enrollments', 'users', 'geofences'], true)
+$dashboard_view = isset($_GET['view']) && in_array($_GET['view'], ['enrollments', 'users', 'geofences', 'lecturers'], true)
     ? $_GET['view']
     : 'home';
 
@@ -237,6 +237,76 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_user_role'])) {
     exit();
 }
 
+if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['assign_lecturer'])) {
+    $lecturer_id = filter_var($_POST['lecturer_id'] ?? null, FILTER_VALIDATE_INT);
+    $unit_id = filter_var($_POST['unit_id'] ?? null, FILTER_VALIDATE_INT);
+
+    if (!$lecturer_id || !$unit_id) {
+        $_SESSION['message'] = "Please select both a lecturer and a unit.";
+        $_SESSION['message_type'] = "error";
+    } else {
+        $lecturer_check = $conn->prepare("SELECT user_id FROM users WHERE user_id = ? AND role_id = 2");
+        $lecturer_check->bind_param("i", $lecturer_id);
+        $lecturer_check->execute();
+        $is_lecturer = $lecturer_check->get_result()->num_rows > 0;
+        $lecturer_check->close();
+
+        $unit_check = $conn->prepare("SELECT unit_id FROM units WHERE unit_id = ?");
+        $unit_check->bind_param("i", $unit_id);
+        $unit_check->execute();
+        $unit_exists = $unit_check->get_result()->num_rows > 0;
+        $unit_check->close();
+
+        if (!$is_lecturer) {
+            $_SESSION['message'] = "Only users with the lecturer role can be assigned to a unit.";
+            $_SESSION['message_type'] = "error";
+        } elseif (!$unit_exists) {
+            $_SESSION['message'] = "The selected unit could not be found.";
+            $_SESSION['message_type'] = "error";
+        } else {
+            $assign = $conn->prepare("UPDATE units SET user_id = ? WHERE unit_id = ?");
+            $assign->bind_param("ii", $lecturer_id, $unit_id);
+            if ($assign->execute()) {
+                $_SESSION['message'] = "Lecturer assigned to the unit successfully. Existing geofences were preserved.";
+                $_SESSION['message_type'] = "success";
+            } else {
+                $_SESSION['message'] = "Error assigning lecturer: " . $assign->error;
+                $_SESSION['message_type'] = "error";
+            }
+            $assign->close();
+        }
+    }
+
+    header("Location: admin_dashboard.php?view=lecturers");
+    exit();
+}
+
+if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['remove_lecturer'])) {
+    $unit_id = filter_var($_POST['unit_id'] ?? null, FILTER_VALIDATE_INT);
+
+    if (!$unit_id) {
+        $_SESSION['message'] = "Please select a valid unit.";
+        $_SESSION['message_type'] = "error";
+    } else {
+        $remove_lecturer = $conn->prepare("UPDATE units SET user_id = NULL WHERE unit_id = ? AND user_id IS NOT NULL");
+        $remove_lecturer->bind_param("i", $unit_id);
+        if ($remove_lecturer->execute() && $remove_lecturer->affected_rows > 0) {
+            $_SESSION['message'] = "Lecturer removed from the unit. Existing geofences were preserved.";
+            $_SESSION['message_type'] = "success";
+        } elseif ($remove_lecturer->error) {
+            $_SESSION['message'] = "Error removing lecturer: " . $remove_lecturer->error;
+            $_SESSION['message_type'] = "error";
+        } else {
+            $_SESSION['message'] = "No lecturer is currently assigned to that unit.";
+            $_SESSION['message_type'] = "error";
+        }
+        $remove_lecturer->close();
+    }
+
+    header("Location: admin_dashboard.php?view=lecturers");
+    exit();
+}
+
 if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['enroll_student'])) {
     $user_id = $_POST['user_id'];
     $unit_id = $_POST['unit_id'];
@@ -290,6 +360,12 @@ $geofences = $conn->query("SELECT g.*, u.unit_name FROM geofences g LEFT JOIN un
 
 $roles = $conn->query("SELECT role_id, role_name FROM roles ORDER BY role_id ASC");
 $units = $conn->query("SELECT unit_id, unit_name, unit_code FROM units ORDER BY unit_name ASC");
+$lecturers = $conn->query("SELECT user_id, full_name, email FROM users WHERE role_id = 2 ORDER BY full_name ASC");
+$unit_assignments = $conn->query("SELECT un.unit_id, un.unit_name, un.unit_code,
+                                  u.user_id AS lecturer_id, u.full_name AS lecturer_name, u.email AS lecturer_email
+                                  FROM units un
+                                  LEFT JOIN users u ON un.user_id = u.user_id
+                                  ORDER BY un.unit_code ASC, un.unit_name ASC");
 $all_users = $conn->query("SELECT u.user_id, u.full_name, u.email, u.role_id, r.role_name FROM users u JOIN roles r ON u.role_id = r.role_id ORDER BY u.full_name ASC");
 $enrollments_query = "SELECT e.enrollment_id, e.user_id, e.unit_id, e.enrolled_at,
                       u.full_name as student_name, u.email as student_email,
@@ -650,6 +726,13 @@ if (isset($_GET['edit_user_id'])) {
             transition: all 0.3s ease;
             background: #f8d7da;
             display: inline-block;
+            font-size: 12px;
+        }
+
+        button.remove-link {
+            border: 0;
+            cursor: pointer;
+            font: inherit;
             font-size: 12px;
         }
         
@@ -1142,6 +1225,9 @@ if (isset($_GET['edit_user_id'])) {
         <a href="admin_dashboard.php?view=users" class="<?php echo $dashboard_view === 'users' ? 'active' : ''; ?>">
             Manage Users <span class="count-badge gold"><?php echo $all_users->num_rows; ?></span>
         </a>
+        <a href="admin_dashboard.php?view=lecturers" class="<?php echo $dashboard_view === 'lecturers' ? 'active' : ''; ?>">
+            Unit Lecturers
+        </a>
         <a href="admin_dashboard.php?view=geofences" class="<?php echo $dashboard_view === 'geofences' ? 'active' : ''; ?>">
             Geofences <span class="count-badge gold"><?php echo $geofences->num_rows; ?></span>
         </a>
@@ -1406,6 +1492,86 @@ if (isset($_GET['edit_user_id'])) {
                 </div>
             <?php else: ?>
                 <div class="no-data">No students enrolled yet.</div>
+            <?php endif; ?>
+        </div>
+    <?php elseif ($dashboard_view === 'lecturers'): ?>
+        <div class="card">
+            <h2>Assign Lecturer to a Unit</h2>
+            <p>Selecting a new lecturer replaces the current assignment for that unit. Geofences remain linked to the unit.</p>
+            <?php if ($lecturers->num_rows > 0 && $units->num_rows > 0): ?>
+                <form method="post">
+                    <label class="field-label" for="lecturer-assignment-lecturer">Lecturer</label>
+                    <select id="lecturer-assignment-lecturer" name="lecturer_id" required>
+                        <option value="">Select a lecturer</option>
+                        <?php $lecturers->data_seek(0); while ($lecturer = $lecturers->fetch_assoc()): ?>
+                            <option value="<?php echo (int) $lecturer['user_id']; ?>">
+                                <?php echo htmlspecialchars($lecturer['full_name'] . ' (' . $lecturer['email'] . ')'); ?>
+                            </option>
+                        <?php endwhile; ?>
+                    </select>
+
+                    <label class="field-label" for="lecturer-assignment-unit">Unit</label>
+                    <select id="lecturer-assignment-unit" name="unit_id" required>
+                        <option value="">Select a unit</option>
+                        <?php $units->data_seek(0); while ($unit = $units->fetch_assoc()): ?>
+                            <option value="<?php echo (int) $unit['unit_id']; ?>">
+                                <?php echo htmlspecialchars($unit['unit_code'] . ' - ' . $unit['unit_name']); ?>
+                            </option>
+                        <?php endwhile; ?>
+                    </select>
+                    <button type="submit" name="assign_lecturer" class="btn btn-success">Assign / Change Lecturer</button>
+                </form>
+            <?php elseif ($lecturers->num_rows === 0): ?>
+                <div class="no-data">No lecturer accounts are available to assign.</div>
+            <?php else: ?>
+                <div class="no-data">Create a unit before assigning a lecturer.</div>
+            <?php endif; ?>
+        </div>
+
+        <div class="card">
+            <h2>Current Unit Assignments</h2>
+            <?php if ($unit_assignments->num_rows > 0): ?>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Unit</th>
+                                <th>Assigned Lecturer</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php while ($assignment = $unit_assignments->fetch_assoc()): ?>
+                                <tr>
+                                    <td>
+                                        <span class="unit-code"><?php echo htmlspecialchars($assignment['unit_code']); ?></span>
+                                        <span class="unit-name-small"><?php echo htmlspecialchars($assignment['unit_name']); ?></span>
+                                    </td>
+                                    <td>
+                                        <?php if ($assignment['lecturer_id']): ?>
+                                            <span class="student-name"><?php echo htmlspecialchars($assignment['lecturer_name']); ?></span>
+                                            <span class="student-id"><?php echo htmlspecialchars($assignment['lecturer_email']); ?></span>
+                                        <?php else: ?>
+                                            <span class="student-id">Unassigned</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <?php if ($assignment['lecturer_id']): ?>
+                                            <form method="post" onsubmit="return confirm('Remove the assigned lecturer from this unit? Existing geofences will be preserved.');">
+                                                <input type="hidden" name="unit_id" value="<?php echo (int) $assignment['unit_id']; ?>">
+                                                <button type="submit" name="remove_lecturer" class="remove-link">Unassign</button>
+                                            </form>
+                                        <?php else: ?>
+                                            <span class="student-id">No action</span>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endwhile; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php else: ?>
+                <div class="no-data">No units are available.</div>
             <?php endif; ?>
         </div>
     <?php elseif ($dashboard_view === 'geofences'): ?>
