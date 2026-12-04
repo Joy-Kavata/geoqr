@@ -902,9 +902,26 @@ if (isset($_GET['edit_user_id'])) {
             width: auto;
         }
 
+        .user-filters {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: min(100%, 720px);
+        }
+
+        .user-filters .search-controls {
+            flex: 1;
+            width: auto;
+        }
+
         .search-mode {
             width: auto;
             min-width: 175px;
+            margin: 0;
+        }
+
+        .user-role-filter {
+            flex: 0 0 170px;
             margin: 0;
         }
 
@@ -1060,12 +1077,20 @@ if (isset($_GET['edit_user_id'])) {
                 flex-direction: column;
                 width: 100%;
             }
+            .user-filters {
+                align-items: stretch;
+                flex-direction: column;
+                width: 100%;
+            }
             .search-controls {
                 align-items: stretch;
                 flex-direction: column;
                 width: 100%;
             }
             .enrollment-unit-filter {
+                flex-basis: auto;
+            }
+            .user-role-filter {
                 flex-basis: auto;
             }
             .refresh-button {
@@ -1225,13 +1250,30 @@ if (isset($_GET['edit_user_id'])) {
             <?php if ($all_users->num_rows > 0): ?>
                 <div class="table-tools">
                     <label for="users-search">Find a user</label>
-                    <div class="search-controls">
-                        <select class="search-mode" data-search-mode aria-label="Filter users by">
-                            <option value="all">Name or registration no.</option>
-                            <option value="name">Name</option>
-                            <option value="registration">Registration no. / ID</option>
+                    <div class="user-filters">
+                        <select id="users-role-filter" class="search-mode user-role-filter" aria-label="Filter users by role">
+                            <option value="">All roles</option>
+                            <?php
+                            if ($roles->num_rows > 0):
+                                $roles->data_seek(0);
+                                while ($role = $roles->fetch_assoc()):
+                            ?>
+                                    <option value="<?php echo (int) $role['role_id']; ?>">
+                                        <?php echo htmlspecialchars($role['role_name']); ?>
+                                    </option>
+                            <?php
+                                endwhile;
+                            endif;
+                            ?>
                         </select>
-                        <input id="users-search" class="table-search" type="search" data-table-search="users-table" placeholder="Enter a name or number">
+                        <div class="search-controls">
+                            <select class="search-mode" data-search-mode aria-label="Search users by">
+                                <option value="all">Name or registration no.</option>
+                                <option value="name">Name</option>
+                                <option value="registration">Registration no. / ID</option>
+                            </select>
+                            <input id="users-search" class="table-search" type="search" data-table-search="users-table" placeholder="Enter a name or number">
+                        </div>
                     </div>
                 </div>
                 <div class="table-wrap">
@@ -1247,6 +1289,7 @@ if (isset($_GET['edit_user_id'])) {
                         <tbody>
                             <?php $all_users->data_seek(0); while ($user_row = $all_users->fetch_assoc()): ?>
                                 <tr data-search-row
+                                    data-role-id="<?php echo (int) $user_row['role_id']; ?>"
                                     data-search-name="<?php echo htmlspecialchars($user_row['full_name'], ENT_QUOTES, 'UTF-8'); ?>"
                                     data-search-registration="<?php echo htmlspecialchars($user_row['email'] . ' ' . $user_row['user_id'], ENT_QUOTES, 'UTF-8'); ?>">
                                     <td><span class="student-name"><?php echo htmlspecialchars($user_row['full_name']); ?></span></td>
@@ -1479,7 +1522,9 @@ document.querySelectorAll('[data-table-search]').forEach(function (input) {
     var emptyState = table.parentElement.parentElement.querySelector('.search-empty');
     var mode = input.parentElement.querySelector('[data-search-mode]');
     var isEnrollmentTable = table.id === 'enrollments-table';
+    var isUserTable = table.id === 'users-table';
     var unitFilter = isEnrollmentTable ? document.getElementById('enrollments-unit-filter') : null;
+    var roleFilter = isUserTable ? document.getElementById('users-role-filter') : null;
     var pagination = isEnrollmentTable
         ? table.parentElement.parentElement.querySelector('[data-pagination-for="enrollments-table"]')
         : null;
@@ -1494,6 +1539,7 @@ document.querySelectorAll('[data-table-search]').forEach(function (input) {
     function renderRows() {
         var term = input.value.trim().toLocaleLowerCase();
         var selectedUnit = unitFilter ? unitFilter.value : '';
+        var selectedRole = roleFilter ? roleFilter.value : '';
         var matchingRows = rows.filter(function (row) {
             var name = row.getAttribute('data-search-name').toLocaleLowerCase();
             var registration = row.getAttribute('data-search-registration').toLocaleLowerCase();
@@ -1501,7 +1547,8 @@ document.querySelectorAll('[data-table-search]').forEach(function (input) {
                 (mode.value !== 'registration' && name.indexOf(term) !== -1) ||
                 (mode.value !== 'name' && registration.indexOf(term) !== -1);
             var matchesUnit = !selectedUnit || row.getAttribute('data-unit-id') === selectedUnit;
-            return matchesSearch && matchesUnit;
+            var matchesRole = !selectedRole || row.getAttribute('data-role-id') === selectedRole;
+            return matchesSearch && matchesUnit && matchesRole;
         });
 
         if (isEnrollmentTable) {
@@ -1539,6 +1586,12 @@ document.querySelectorAll('[data-table-search]').forEach(function (input) {
         currentPage = 1;
         renderRows();
     });
+
+    if (roleFilter) {
+        roleFilter.addEventListener('change', function () {
+            renderRows();
+        });
+    }
 
     if (isEnrollmentTable) {
         var refreshButton = document.querySelector('[data-refresh-enrollments]');
