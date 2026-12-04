@@ -248,11 +248,13 @@ $session_expired = $now > $end_time;
         Do not share or download this code. Students must scan directly from the screen.
     </div>
     
+    <!--
     <div class="footer">
         <span class="brand">KCA UNIVERSITY</span> • 
         <span class="gold">GeoQR</span> • 
         Smart Attendance Management System
     </div>
+    -->
     
 </div>
 </body>

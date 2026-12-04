@@ -692,11 +692,13 @@ $conn->close();
         <?php endif; ?>
     </div>
     
+    <!--
     <div class="footer">
         <span class="brand">KCA UNIVERSITY</span> • 
         <span class="gold">GeoQR</span> • 
         Smart Attendance Management System
     </div>
+    -->
     
 </div>
 

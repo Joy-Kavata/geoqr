@@ -295,15 +295,16 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         
     </form>
     
-    <!--
     <div class="login-footer">
-        <p>Don't have an account? <a href="signup_form.php">Click here</a></p>
+        <p>Don't have an account? <a href="signup_form.php">Sign up here</a></p>
+        <!--
         <div class="uni-footer">
             <span class="brand">KCA UNIVERSITY</span> • 
             <span class="gold">GeoQR</span> • 
             v1.0
         </div>
-    </div> -->
+        -->
+    </div>
     
 </div>
 

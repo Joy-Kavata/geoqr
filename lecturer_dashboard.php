@@ -550,13 +550,14 @@ $conn->close();
             </div>
 
             <div class="card">
-                <h2>Quick Actions</h2>
+                <!-- <h2>Quick Actions</h2> 
                 <div class="quick-actions">
                     <a href="create_session.php" class="primary">New Session</a>
                     <a href="generate_qr.php" class="qr-action">QR Generator</a>
                     <a href="view_all_attendance.php" class="success">Reports</a>
                     <a href="manage_students.php">Students</a>
                 </div>
+                -->
             </div>
         </div>
         
