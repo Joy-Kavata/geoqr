@@ -8,6 +8,96 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role_id'] != 1) {
 }
 
 $id = $_SESSION['user_id'];
+
+if (isset($_GET['download_history'])) {
+    $history_stmt = $conn->prepare(
+        "SELECT s.session_id, s.start_time, s.end_time, u.unit_name, u.unit_code,
+                g.name AS geofence_name, al.log_id, al.check_in_time
+         FROM attendance_sessions s
+         JOIN units u ON s.unit_id = u.unit_id
+         LEFT JOIN geofences g ON s.geofence_id = g.geofence_id
+         LEFT JOIN (
+             SELECT session_id, MIN(log_id) AS log_id
+             FROM attendance_logs
+             WHERE user_id = ?
+             GROUP BY session_id
+         ) student_attendance ON student_attendance.session_id = s.session_id
+         LEFT JOIN attendance_logs al ON al.log_id = student_attendance.log_id
+         WHERE u.unit_id IN (SELECT unit_id FROM enrollment WHERE user_id = ?)
+         ORDER BY s.start_time DESC"
+    );
+    if (!$history_stmt) {
+        http_response_code(500);
+        exit("Could not prepare your attendance history.");
+    }
+
+    $history_stmt->bind_param("ii", $id, $id);
+    if (!$history_stmt->execute()) {
+        $history_stmt->close();
+        http_response_code(500);
+        exit("Could not generate your attendance history.");
+    }
+
+    $history_result = $history_stmt->get_result();
+    $output = fopen('php://output', 'w');
+    if ($output === false) {
+        $history_stmt->close();
+        http_response_code(500);
+        exit("Could not create the CSV download.");
+    }
+
+    function student_csv_value($value)
+    {
+        $value = (string) $value;
+        if ($value !== '' && preg_match('/^[\t\r\n ]*[=+\-@]/', $value)) {
+            return "'" . $value;
+        }
+        return $value;
+    }
+
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="attendance-history-' . date('Ymd') . '.csv"');
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    fwrite($output, "\xEF\xBB\xBF");
+    fputcsv($output, [
+        'Date',
+        'Start Time',
+        'End Time',
+        'Unit',
+        'Unit Code',
+        'Location',
+        'Status',
+        'Checked In At'
+    ], ',', '"', '\\');
+
+    $now = time();
+    while ($session = $history_result->fetch_assoc()) {
+        if ($session['log_id'] !== null) {
+            $status = 'Present';
+        } elseif ($now > strtotime($session['end_time'])) {
+            $status = 'Absent';
+        } else {
+            $status = 'Upcoming';
+        }
+
+        fputcsv($output, [
+            student_csv_value(date('Y-m-d', strtotime($session['start_time']))),
+            student_csv_value(date('H:i', strtotime($session['start_time']))),
+            student_csv_value(date('H:i', strtotime($session['end_time']))),
+            student_csv_value($session['unit_name']),
+            student_csv_value($session['unit_code']),
+            student_csv_value($session['geofence_name'] ?? 'No location'),
+            student_csv_value($status),
+            student_csv_value($session['check_in_time'] ? date('H:i', strtotime($session['check_in_time'])) : '')
+        ], ',', '"', '\\');
+    }
+
+    $history_stmt->close();
+    fclose($output);
+    $conn->close();
+    exit();
+}
+
 $stmt = $conn->prepare("SELECT full_name, email FROM users WHERE user_id = ?");
 $stmt->bind_param("i", $id);
 $stmt->execute();
@@ -306,6 +396,50 @@ $conn->close();
             padding: 20px; 
             box-shadow: 0 2px 8px rgba(0,0,0,0.08);
             margin-bottom: 25px;
+        }
+
+        .history-export {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+
+        .history-export .section-title {
+            margin-bottom: 8px;
+            padding-bottom: 0;
+            border-bottom: 0;
+        }
+
+        .history-export p {
+            color: #7f8c8d;
+            line-height: 1.5;
+            margin: 0;
+        }
+
+        .history-export .no-data {
+            padding: 0;
+        }
+
+        .btn-download-history {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 11px 18px;
+            border-radius: 6px;
+            background: #1A2A4A;
+            color: #FFFFFF;
+            font-weight: 600;
+            text-decoration: none;
+            white-space: nowrap;
+            transition: background 0.2s ease, transform 0.2s ease;
+        }
+
+        .btn-download-history:hover {
+            background: #C9A84C;
+            color: #1A2A4A;
+            transform: translateY(-2px);
         }
         
         .session-item { 
@@ -621,74 +755,15 @@ $conn->close();
         
     </div>
     
-    <div class="card">
-        <h3 class="section-title">Complete Attendance History</h3>
-        
-        <?php if (count($all_sessions_array) > 0): ?>
-            <table>
-                <tr>
-                    <th>Date & Time</th>
-                    <th>Unit</th>
-                    <th>Location</th>
-                    <th>Status</th>
-                </tr>
-                <?php foreach ($all_sessions_array as $session): 
-                    $now = time();
-                    $start = strtotime($session['start_time']);
-                    $end = strtotime($session['end_time']);
-                    $checked_in = $session['checked_in'] > 0;
-                    
-                    if ($checked_in) {
-                        $status = 'Present';
-                        $status_class = 'status-present';
-                        $dot_class = 'dot-present';
-                        $check_time = date('H:i', strtotime($session['check_in_time']));
-                    } elseif ($now > $end) {
-                        $status = 'Absent';
-                        $status_class = 'status-absent';
-                        $dot_class = 'dot-absent';
-                        $check_time = '';
-                    } else {
-                        $status = 'Upcoming';
-                        $status_class = 'status-upcoming';
-                        $dot_class = 'dot-upcoming';
-                        $check_time = '';
-                    }
-                ?>
-                    <tr>
-                        <td>
-                            <?php echo date('M d, Y', strtotime($session['start_time'])); ?>
-                            <br>
-                            <span style="font-size: 12px; color: #95a5a6;">
-                                <?php echo date('H:i', strtotime($session['start_time'])); ?> - <?php echo date('H:i', strtotime($session['end_time'])); ?>
-                            </span>
-                        </td>
-                        <td>
-                            <strong><?php echo htmlspecialchars($session['unit_name']); ?></strong>
-                            <br>
-                            <span style="font-size: 12px; color: #95a5a6;"><?php echo htmlspecialchars($session['unit_code']); ?></span>
-                        </td>
-                        <td><?php echo htmlspecialchars($session['geofence_name'] ?? 'No location'); ?></td>
-                        <td>
-                            <span class="<?php echo $dot_class; ?>"></span>
-                            <span class="<?php echo $status_class; ?>"><?php echo $status; ?></span>
-                            <?php if ($checked_in && $check_time): ?>
-                                <br>
-                                <span class="check-in-time">Checked in at <?php echo $check_time; ?></span>
-                            <?php endif; ?>
-                        </td>
-                    </tr>
-                <?php endforeach; ?>
-            </table>
-            
-            <div class="legend">
-                <span class="legend-item"><span class="dot-present"></span> Present (<?php echo $attended_count; ?>)</span>
-                <span class="legend-item"><span class="dot-absent"></span> Absent (<?php echo $missed_count; ?>)</span>
-                <span class="legend-item"><span class="dot-upcoming"></span> Upcoming (<?php echo $upcoming_count; ?>)</span>
-                <span class="legend-item"><strong>Total:</strong> <?php echo $total_sessions; ?> sessions</span>
-            </div>
+    <div class="card history-export">
+        <div>
+            <h3 class="section-title">Attendance History</h3>
+            <p>Download your complete history for enrolled units, including session status and check-in times.</p>
+        </div>
+        <?php if ($total_sessions > 0): ?>
+            <a href="scan_page.php?download_history=csv" class="btn-download-history">Download CSV</a>
         <?php else: ?>
-            <div class="no-data">No attendance sessions found for your enrolled units.</div>
+            <span class="no-data">No attendance history is available yet.</span>
         <?php endif; ?>
     </div>
     
